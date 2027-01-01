@@ -37,6 +37,7 @@ export type DayType = 'pickup_delivery' | 'disposal';
 
 export interface TourConfig {
   dayType: DayType;
+  tourDate?: string; // YYYY-MM-DD
   startTime: string; // HH:MM, e.g. "09:30"
   maxHours: number; // default 5
   maxBoxes: number; // default 30 (VW T5)

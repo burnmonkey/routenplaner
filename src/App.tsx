@@ -28,7 +28,12 @@ import type {
   WeatherFactor,
 } from './types';
 import { buildTourPlan } from './services/planner';
-import { geocodeAddress, type GeoResult } from './services/geo';
+import {
+  geocodeAddress,
+  getGoogleApiKey,
+  setGoogleApiKey,
+  type GeoResult,
+} from './services/geo';
 import { MapView } from './components/MapView';
 
 const STORAGE_KEY = 'buchspenden_routenplaner_v1';
@@ -83,6 +88,8 @@ export function App() {
 
   const [plan, setPlan] = useState<TourPlan | null>(null);
   const [isPlanning, setIsPlanning] = useState(false);
+  const [googleKey, setGoogleKey] = useState(() => getGoogleApiKey());
+  const [poolSearch, setPoolSearch] = useState('');
 
   // New order form state
   const [newTitle, setNewTitle] = useState('');
@@ -188,6 +195,16 @@ export function App() {
 
   const poolCount = orders.filter((o) => o.status === 'pool').length;
 
+  const filteredPoolOrders = orders.filter((o) => {
+    const q = poolSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      o.title.toLowerCase().includes(q) ||
+      o.address.toLowerCase().includes(q) ||
+      (o.notes?.toLowerCase().includes(q) ?? false)
+    );
+  });
+
   return (
     <div className="app-shell">
       <header className="topbar no-print">
@@ -246,6 +263,20 @@ export function App() {
                       <option value="pickup_delivery">Abhol- & Liefertag</option>
                       <option value="disposal">Entsorgungstag (Altpapier/Glas)</option>
                     </select>
+                  </label>
+
+                  <label>
+                    Tour-Datum
+                    <input
+                      type="date"
+                      value={
+                        config.tourDate ??
+                        new Date(Date.now() + 86400000).toISOString().slice(0, 10)
+                      }
+                      onChange={(e) =>
+                        setConfig({ ...config, tourDate: e.target.value })
+                      }
+                    />
                   </label>
 
                   <label>
@@ -534,9 +565,19 @@ export function App() {
             </section>
 
             <section className="card">
-              <h2>Spenden-Pool ({orders.length} Einträge)</h2>
+              <div className="card-header">
+                <h2>Spenden-Pool ({filteredPoolOrders.length} / {orders.length})</h2>
+              </div>
+              <div className="input-row" style={{ marginBottom: '0.75rem' }}>
+                <input
+                  type="search"
+                  placeholder="Nach Spendername, Adresse oder Notiz suchen..."
+                  value={poolSearch}
+                  onChange={(e) => setPoolSearch(e.target.value)}
+                />
+              </div>
               <div className="order-list">
-                {orders.map((order) => (
+                {filteredPoolOrders.map((order) => (
                   <div
                     key={order.id}
                     className={`order-row ${order.status === 'done' ? 'done' : ''}`}
@@ -549,7 +590,9 @@ export function App() {
                           {ORDER_TYPE_LABELS[order.type]}
                         </span>
                       </div>
-                      <div className="order-sub">{order.address}</div>
+                      <div className="order-sub">
+                        {order.address} · Gemeldet am: {order.createdAt}
+                      </div>
                       {order.notes && <div className="order-notes">{order.notes}</div>}
                     </div>
                     <div className="order-actions">
@@ -597,6 +640,22 @@ export function App() {
 
         {tab === 'hubs' && (
           <section className="card">
+            <h2>Google Maps API-Key (Live-Verkehr & Geocoding)</h2>
+            <p className="hint">
+              Wird nur lokal in deinem Browser (<code>localStorage</code>) gespeichert. Ohne Key nutzt die App automatisch OpenStreetMap/OSRM.
+            </p>
+            <div className="input-row" style={{ marginBottom: '1.25rem' }}>
+              <input
+                type="password"
+                placeholder="AIza..."
+                value={googleKey}
+                onChange={(e) => {
+                  setGoogleKey(e.target.value);
+                  setGoogleApiKey(e.target.value);
+                }}
+              />
+            </div>
+
             <h2>Feste Orte (Lager, Ladenlokal, Entsorgung)</h2>
             <p className="hint">
               Hier kannst du die festen Standorte anpassen. Änderungen werden lokal im Browser gespeichert.

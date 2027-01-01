@@ -242,9 +242,17 @@ export async function buildTourPlan(
     serviceMinutes: currentLoad > 0 ? calcServiceMinutes(currentLoad, config.drivers) : 5,
   });
 
-  // Fetch real OSRM route for the final stop sequence
+  // Fetch real route (Google Routes with departureTime or OSRM fallback)
+  let departureTimeIso: string | undefined;
+  if (config.tourDate) {
+    const dt = new Date(`${config.tourDate}T${config.startTime || '09:30'}:00`);
+    if (!isNaN(dt.getTime())) {
+      departureTimeIso = dt.toISOString();
+    }
+  }
   const routeResult = await fetchOsrmRoute(
-    rawStops.map((s) => ({ lat: s.lat, lng: s.lng }))
+    rawStops.map((s) => ({ lat: s.lat, lng: s.lng })),
+    departureTimeIso
   );
 
   if (routeResult.isFallback) {

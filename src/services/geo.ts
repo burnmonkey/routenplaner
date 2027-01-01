@@ -4,7 +4,48 @@ export interface GeoResult {
   displayName: string;
 }
 
+const API_KEY_STORAGE = 'google_maps_api_key';
+
+export function getGoogleApiKey(): string {
+  const local = localStorage.getItem(API_KEY_STORAGE)?.trim();
+  if (local) return local;
+  return (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
+}
+
+export function setGoogleApiKey(key: string): void {
+  const trimmed = key.trim();
+  if (trimmed) {
+    localStorage.setItem(API_KEY_STORAGE, trimmed);
+  } else {
+    localStorage.removeItem(API_KEY_STORAGE);
+  }
+}
+
 export async function geocodeAddress(query: string): Promise<GeoResult[]> {
+  const apiKey = getGoogleApiKey();
+  if (apiKey) {
+    const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(
+      query
+    )}&key=${encodeURIComponent(apiKey)}&language=de&region=de`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Google Geocoding fehlgeschlagen');
+    const data = (await res.json()) as {
+      status: string;
+      results: Array<{
+        formatted_address: string;
+        geometry: { location: { lat: number; lng: number } };
+      }>;
+    };
+    if (data.status === 'OK' && data.results?.length) {
+      return data.results.slice(0, 5).map((r) => ({
+        lat: r.geometry.location.lat,
+        lng: r.geometry.location.lng,
+        displayName: r.formatted_address,
+      }));
+    }
+  }
+
+  // Fallback: OpenStreetMap Nominatim
   const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
     query
   )}&limit=5&countrycodes=de,at,ch`;
@@ -57,8 +98,85 @@ export interface RouteResult {
   isFallback: boolean;
 }
 
+function parseGoogleDurationSeconds(duration?: string): number {
+  if (!duration) return 0;
+  return parseFloat(duration.replace('s', '')) || 0;
+}
+
+async function fetchGoogleRoute(
+  points: { lat: number; lng: number }[],
+  apiKey: string,
+  departureTimeIso?: string
+): Promise<RouteResult> {
+  const origin = points[0];
+  const destination = points[points.length - 1];
+  const intermediates = points.slice(1, -1).map((p) => ({
+    location: { latLng: { latitude: p.lat, longitude: p.lng } },
+  }));
+
+  const body: Record<string, unknown> = {
+    origin: { location: { latLng: { latitude: origin.lat, longitude: origin.lng } } },
+    destination: {
+      location: { latLng: { latitude: destination.lat, longitude: destination.lng } },
+    },
+    intermediates,
+    travelMode: 'DRIVE',
+    routingPreference: 'TRAFFIC_AWARE',
+    polylineEncoding: 'GEO_JSON_LINESTRING',
+    languageCode: 'de-DE',
+    units: 'METRIC',
+  };
+
+  if (departureTimeIso && new Date(departureTimeIso).getTime() > Date.now() + 60000) {
+    body.departureTime = departureTimeIso;
+  }
+
+  const res = await fetch(
+    'https://routes.googleapis.com/directions/v2:computeRoutes',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask':
+          'routes.distanceMeters,routes.duration,routes.legs.distanceMeters,routes.legs.duration,routes.polyline.geoJsonLinestring',
+      },
+      body: JSON.stringify(body),
+    }
+  );
+
+  if (!res.ok) throw new Error('Google Routes API error');
+  const data = (await res.json()) as {
+    routes?: Array<{
+      distanceMeters?: number;
+      duration?: string;
+      legs?: Array<{ distanceMeters?: number; duration?: string }>;
+      polyline?: { geoJsonLinestring?: { coordinates?: [number, number][] } };
+    }>;
+  };
+
+  const route = data.routes?.[0];
+  if (!route) throw new Error('No Google route found');
+
+  const coords = route.polyline?.geoJsonLinestring?.coordinates ?? [];
+  const geometry: [number, number][] = coords.map(([lng, lat]) => [lat, lng]);
+  const legs: RouteLegSummary[] = (route.legs ?? []).map((leg) => ({
+    distanceKm: (leg.distanceMeters ?? 0) / 1000,
+    durationMinutes: parseGoogleDurationSeconds(leg.duration) / 60,
+  }));
+
+  return {
+    totalDistanceKm: (route.distanceMeters ?? 0) / 1000,
+    totalDurationMinutes: parseGoogleDurationSeconds(route.duration) / 60,
+    legs,
+    geometry: geometry.length > 0 ? geometry : points.map((p) => [p.lat, p.lng]),
+    isFallback: false,
+  };
+}
+
 export async function fetchOsrmRoute(
-  points: { lat: number; lng: number }[]
+  points: { lat: number; lng: number }[],
+  departureTimeIso?: string
 ): Promise<RouteResult> {
   if (points.length < 2) {
     return {
@@ -68,6 +186,15 @@ export async function fetchOsrmRoute(
       geometry: points.map((p) => [p.lat, p.lng]),
       isFallback: false,
     };
+  }
+
+  const apiKey = getGoogleApiKey();
+  if (apiKey) {
+    try {
+      return await fetchGoogleRoute(points, apiKey, departureTimeIso);
+    } catch {
+      // Fall through to OSRM/Haversine if Google Routes fails
+    }
   }
 
   const coords = points.map((p) => `${p.lng},${p.lat}`).join(';');
