@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Search,
   Printer,
+  Pin,
 } from 'lucide-react';
 import {
   DEFAULT_CONFIG,
@@ -167,6 +168,24 @@ export function App() {
     setPlan(null);
   };
 
+  const togglePinned = (id: string) => {
+    setOrders((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, pinned: !o.pinned } : o))
+    );
+  };
+
+  const eligiblePoolOrders = orders.filter((o) => {
+    if (o.status !== 'pool') return false;
+    if (config.dayType === 'pickup_delivery') {
+      return (
+        o.type === 'donor_pickup' ||
+        o.type === 'shop_to_warehouse' ||
+        o.type === 'warehouse_to_shop'
+      );
+    }
+    return o.type === 'disposal_paper' || o.type === 'disposal_glass';
+  });
+
   const poolCount = orders.filter((o) => o.status === 'pool').length;
 
   return (
@@ -299,6 +318,28 @@ export function App() {
                       }
                     />
                   </label>
+                </div>
+
+                <div className="pin-section">
+                  <div className="pin-header">
+                    <span>Fest einplanen (Pflichtstopps aus Pool)</span>
+                    <span className="pin-count">
+                      {eligiblePoolOrders.filter((o) => o.pinned).length} fest
+                    </span>
+                  </div>
+                  <div className="pin-chips">
+                    {eligiblePoolOrders.map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        className={o.pinned ? 'pin-chip active' : 'pin-chip'}
+                        onClick={() => togglePinned(o.id)}
+                        title={o.address}
+                      >
+                        <Pin size={12} /> {o.title} ({o.boxes})
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <button
@@ -512,6 +553,15 @@ export function App() {
                       {order.notes && <div className="order-notes">{order.notes}</div>}
                     </div>
                     <div className="order-actions">
+                      {order.status === 'pool' && (
+                        <button
+                          className={order.pinned ? 'btn-secondary' : 'btn-ghost'}
+                          onClick={() => togglePinned(order.id)}
+                          title="Für nächste Tour fest einplanen"
+                        >
+                          <Pin size={14} /> {order.pinned ? 'Fest' : 'Pinnen'}
+                        </button>
+                      )}
                       <button
                         className="btn-ghost"
                         onClick={() =>

@@ -88,8 +88,9 @@ export async function buildTourPlan(
     };
   }
 
-  // Build candidate sequence using nearest-neighbor + capacity & time checks
-  const remaining = [...eligible];
+  // Build candidate sequence: pinned (must-include) orders first, then nearest-neighbor from remaining pool
+  const pinnedOrders = eligible.filter((o) => o.pinned);
+  const unpinnedOrders = eligible.filter((o) => !o.pinned);
   const rawStops: Array<{
     orderId?: string;
     hubId?: string;
@@ -119,22 +120,14 @@ export async function buildTourPlan(
   let elapsedMinutes = 10;
   const usedOrderIds: string[] = [];
 
-  while (remaining.length > 0) {
-    // Pick nearest remaining order
-    remaining.sort(
-      (a, b) => haversineKm(currentPos, a) - haversineKm(currentPos, b)
-    );
-    const next = remaining[0];
-
+  const tryAddOrder = (next: DonationOrder, forceInclude: boolean): boolean => {
     if (next.boxes > config.maxBoxes) {
       warnings.push(
         `"${next.title}" (${next.boxes} Kartons) übersteigt die Fahrzeugkapazität (${config.maxBoxes} Kartons) und wurde übersprungen.`
       );
-      remaining.shift();
-      continue;
+      return false;
     }
 
-    // Check if we need an intermediate unload at warehouse
     const isPickup =
       next.type === 'donor_pickup' ||
       next.type === 'shop_to_warehouse' ||
@@ -156,14 +149,15 @@ export async function buildTourPlan(
     const serviceMin = calcServiceMinutes(next.boxes, config.drivers);
     const returnToWarehouse = estimateLegMinutes(next, warehouse, weatherMult);
 
-    if (elapsedMinutes + extraMinutes + serviceMin + returnToWarehouse > maxMinutes) {
-      // Cannot fit this order within maxHours
-      remaining.shift();
-      continue;
+    if (
+      !forceInclude &&
+      elapsedMinutes + extraMinutes + serviceMin + returnToWarehouse > maxMinutes
+    ) {
+      return false;
     }
 
-    // Check small isolated pickup warning
     if (
+      !forceInclude &&
       next.type === 'donor_pickup' &&
       next.boxes < config.minBoxesForIsolated &&
       haversineKm(currentPos, next) > 4
@@ -189,12 +183,12 @@ export async function buildTourPlan(
 
     const actionLabel =
       next.type === 'donor_pickup'
-        ? `Abholung (${next.boxes} Kartons)`
+        ? `Abholung (${next.boxes} Kartons)${next.pinned ? ' [Fest]' : ''}`
         : next.type === 'shop_to_warehouse'
-        ? `Abholung Ladenlokal (${next.boxes} Kartons)`
+        ? `Abholung Ladenlokal (${next.boxes} Kartons)${next.pinned ? ' [Fest]' : ''}`
         : next.type === 'warehouse_to_shop'
-        ? `Lieferung Ladenlokal (${next.boxes} Kartons)`
-        : `Entsorgung (${next.boxes} Kartons)`;
+        ? `Lieferung Ladenlokal (${next.boxes} Kartons)${next.pinned ? ' [Fest]' : ''}`
+        : `Entsorgung (${next.boxes} Kartons)${next.pinned ? ' [Fest]' : ''}`;
 
     const delta = next.type === 'warehouse_to_shop' ? -next.boxes : next.boxes;
     currentLoad = Math.max(0, currentLoad + delta);
@@ -213,7 +207,27 @@ export async function buildTourPlan(
     usedOrderIds.push(next.id);
     elapsedMinutes += extraMinutes + serviceMin;
     currentPos = { lat: next.lat, lng: next.lng };
-    remaining.shift();
+    return true;
+  };
+
+  // 1. Always include pinned orders (nearest-neighbor among pinned)
+  const pinnedRemaining = [...pinnedOrders];
+  while (pinnedRemaining.length > 0) {
+    pinnedRemaining.sort(
+      (a, b) => haversineKm(currentPos, a) - haversineKm(currentPos, b)
+    );
+    const next = pinnedRemaining.shift()!;
+    tryAddOrder(next, true);
+  }
+
+  // 2. Fill remaining time & capacity with unpinned pool orders
+  const unpinnedRemaining = [...unpinnedOrders];
+  while (unpinnedRemaining.length > 0) {
+    unpinnedRemaining.sort(
+      (a, b) => haversineKm(currentPos, a) - haversineKm(currentPos, b)
+    );
+    const next = unpinnedRemaining.shift()!;
+    tryAddOrder(next, false);
   }
 
   // Return to warehouse

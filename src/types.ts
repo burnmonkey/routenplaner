@@ -27,6 +27,7 @@ export interface DonationOrder {
   boxes: number;
   type: OrderType;
   status: OrderStatus;
+  pinned?: boolean;
   createdAt: string;
   notes?: string;
 }
